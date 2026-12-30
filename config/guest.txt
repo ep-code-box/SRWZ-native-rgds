@@ -13,3 +13,25 @@
 sceSdRemoteInit@0x00127530
 sceSdTransToIOP@0x001275e0
 sceSdRemote@0x00127688
+# Internal to sceVu0RotMatrixX/Y/Z: takes the angle in vf6 and leaves sine and cosine in vf5, not a C function.
+# The runtime's version writes them to the address in a0. Only a game whose RotMatrixX/Y/Z are its own code calls it.
+_sceVu0ecossin
+# libm's functions on doubles: the argument comes in a0 (and a1) as 64 bits and the result goes back in v0,
+# software floating point. The runtime's handlers of these names read a float from f12, right only for the
+# names that end in f. A game that calls one got zero or a stale number (OGs: a unit's direction became infinite).
+acos
+asin
+atan
+atan2
+ceil
+cos
+exp
+fabs
+floor
+fmod
+log
+log10
+pow
+sin
+sqrt
+tan
