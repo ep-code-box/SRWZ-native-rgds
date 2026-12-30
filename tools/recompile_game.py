@@ -5,7 +5,7 @@ read as code. The boot file itself is never changed.
 
     python tools/recompile_game.py <game> [main] [overlays]
 """
-import re, os, struct, subprocess, sys
+import functools, re, os, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import overlays as ov
@@ -20,6 +20,7 @@ GAMES = {
     'alpha2': dict(boot='SLPS_252.28', text_end=0x2dd388, patch=(0x454000, 0x454b00)),
     'ogs': dict(boot='SLPS_257.33', text_end=0x490ff4, patch=(0x55b280, 0x579e3c)),
     'ogg': dict(boot='SLPS_258.36', text_end=0x2a5638, patch=(0x2f6280, 0x30aec0)),
+    'best-kr': dict(boot='SLPS_732.70', text_end=0x3ef870),  # SRW Z itself: translated by recompile_best.py, which uses the rules here
     'impact': dict(boot='SLPS_251.04', text_end=0x24f3cc, symbols=True),
 }
 if len(sys.argv) < 2 or sys.argv[1] not in GAMES: sys.exit(__doc__)
@@ -189,7 +190,7 @@ def pointed_entries(taken):
         if text[i] == 0 or i in targets: continue
         j = i - 1
         while text[j] == 0: j -= 1
-        if j < i - 1 and text[j] == 0x03e00008 or text[j - 1] == 0x03e00008: found.add(lo + i * 4)
+        if j < i - 1 and text[j] == 0x03e00008 or text[j - 1] == 0x03e00008 or i - j > 2 and text[j] >> 26 == 2 and text[i] >> 15 == 0x27bd8000 >> 15: found.add(lo + i * 4)
     return sorted(found - taken)
 
 
@@ -234,6 +235,14 @@ def boot():
     compact(work / 'output/register_functions.cpp')
 
 
+@functools.cache
+def main_calls():
+    """All that the main program calls directly, its overlays' functions among them."""
+    raw = Path(BOOT).read_bytes()
+    main = segments(raw)[0]
+    return {(x & 0x3ffffff) * 4 for x in struct.unpack_from(f'<{(TEXT_END - main[2]) // 4}I', raw, main[1]) if x >> 26 in (2, 3)}
+
+
 def beginnings(elf):
     """Where a function of an overlay can begin: where the code before it has ended. Many are named
     only by tables of callbacks, some of them in the main program's memory, so all get an entry."""
@@ -242,6 +251,10 @@ def beginnings(elf):
     end = min((len(b) - 0x100) // 4, (0x40 + text + data) // 4)
     w = struct.unpack_from(f'<{end}I', b, 0x100)
     first, last = 16, (0x40 + text) // 4
+    called = main_calls()
+    inner = {i + 1 + ((x & 0xffff) ^ 0x8000) - 0x8000 for i, x in enumerate(w[:last])
+             if x >> 26 in (1, 4, 5, 6, 7, 20, 21, 22, 23) or x >> 26 in (16, 17, 18) and x >> 21 & 31 == 8}
+    inner |= {((x & 0x3ffffff) * 4 - lo) // 4 for x in w[:last] if x >> 26 == 2}
 
     def begins(a):
         i = (a - lo) // 4
@@ -251,7 +264,9 @@ def beginnings(elf):
         ends = lambda x: x == 0x03e00008 or x >> 26 == 2 or x >> 16 == 0x1000  # jr ra, j, b
         opens = w[i] >> 15 == 0x27bd8000 >> 15 and w[i - 1] == 0  # padding, then a stack frame
         if w[i - 1] == 0x03e00008: return False  # its delay slot
-        return j < first or w[j] == 0x03e00008 or ends(w[j - 1]) or opens
+        # a last call's plain jump with nothing in its delay slot, then padding (or a caller in the main program)
+        last_jump = ends(w[j]) and i - j > 1 and (a in called or i - j > 2 and i not in inner)
+        return j < first or w[j] == 0x03e00008 or ends(w[j - 1]) or opens or last_jump
 
     found = [a for a in range(lo + 0x40, lo + last * 4, 4) if begins(a)]
     start, stop = initialisers(b[0x100:])

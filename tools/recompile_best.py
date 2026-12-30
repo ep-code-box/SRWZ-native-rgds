@@ -1,8 +1,11 @@
 """Generate private ARM runner inputs for SLPS-73270. No 1.04 addresses."""
-import os, subprocess, tomllib, sys, struct
+import os, re, subprocess, tomllib, sys, struct
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 import overlays as ov
+args, sys.argv = sys.argv, [sys.argv[0], "best-kr"]
+import recompile_game as rules
+sys.argv = args
 root=Path(__file__).resolve().parents[1]
 work=root/'local/best-kr'
 os.chdir(work)
@@ -25,7 +28,7 @@ def generate(elf):
     folder.mkdir(parents=True,exist_ok=True)
     config=folder/'best.toml'
     if overlay:
-        text=f'[general]\ninput = "{elf}"\noutput = "{folder}/output"\nsingle_file_output = true\noutput_worker_threads = 1\nstubs = []\nentry_points = []\nskip = []\n'
+        text=f'[general]\ninput = "{elf}"\noutput = "{folder}/output"\nsingle_file_output = true\noutput_worker_threads = 1\nstubs = []\nentry_points = ['+', '.join(f'"fn_{x:x}@0x{x:08x}"' for x in rules.beginnings(elf))+']\nskip = []\n'
     else:
         # Last jr ra at 0x3ef868, followed by its delay slot, padding, VU code and data.
         # Narrow only the analyzer's executable section. Keep PT_LOAD and the boot file intact.
@@ -57,14 +60,20 @@ def generate(elf):
         # drops the reverb setup and the movie's sound. Same addresses in this build.
         for line in (root/'config/guest.txt').read_text().splitlines():
             if not line.strip() or line[0]=='#': continue
-            name,addr=line.split()[0].split('@')
-            found=[l for l in text.splitlines() if l.strip().lower()==f'"{name}@{addr}",'.lower()]
+            name,_,addr=line.split()[0].partition('@')
+            found=[l for l in text.splitlines() if l.strip().lower().startswith(f'"{name}@{addr}'.lower())]
+            if not found: continue
             if len(found)!=1: raise ValueError(line)
+            addr=found[0].split('@')[1].split('"')[0]
             text=text.replace(found[0]+'\n','',1).replace('entry_points = [',f'entry_points = [\n  "{name}@{addr}",',1)
         entries=work/'entries.txt'
         if entries.exists():
             targets=[line.split()[0] for line in entries.read_text().splitlines() if line.startswith('fn_')]
             text=text.replace('entry_points = [', 'entry_points = [\n'+''.join(f'  "{t}",\n' for t in targets))
+    if not overlay:
+        pointed=rules.pointed_entries({int(x,16) for x in re.findall(r'@0x([0-9a-fA-F]+)"',text)})
+        print(len(pointed),'more functions')
+        text=text.replace('entry_points = [','entry_points = [\n'+''.join(f'  "fn_{x:x}@0x{x:08x}",\n' for x in pointed),1)
     text=text.replace('[general]' ,'[general]\nresume_into_owner = true\nlean_codegen = true')
     tomllib.loads(text)
     config.write_text(text)

@@ -48,6 +48,17 @@ def calls(b, at, lo, hi, own, own_lo, own_hi, who):
 
 
 calls(raw, offset, base, text_end, set(), 0, 0, 'main')
+# The main program's calls into an overlay: one that loads at the same place may have something else there, so only
+# an overlay whose code has just ended before the address (a return or a plain jump, its delay slot, padding) counts.
+into = {(w & 0x3ffffff) * 4 for w in struct.unpack_from(f'<{(text_end - base) // 4}I', raw, offset) if w >> 26 in (2, 3)}
+for name, (b, lo, hi, own) in overlays.items():
+    word = lambda a: struct.unpack_from('<I', b, 0x100 + a - lo)[0]
+    for to in into:
+        if not lo + 0x48 <= to < hi or to in own or word(to) == 0: continue
+        at = to - 4
+        while at > lo + 0x40 and word(at) == 0: at -= 4
+        ends = lambda w: w == 0x03e00008 or w >> 26 == 2 or w >> 16 == 0x1000
+        if to - at > 4 and ends(word(at)) or to - at == 4 and ends(word(at - 4)): missing.setdefault(to, set()).add('main > ' + name)
 for name, (b, lo, hi, own) in overlays.items(): calls(b, 0x100 + 0x40, lo + 0x40, hi, own, lo, hi, name)
 for to, who in sorted(missing.items()): print(hex(to), len(who), ' '.join(sorted(who)[:4]))
 print(len(missing), 'call targets without a function')
