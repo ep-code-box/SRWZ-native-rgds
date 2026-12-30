@@ -70,10 +70,7 @@ def generate(elf):
         if entries.exists():
             targets=[line.split()[0] for line in entries.read_text().splitlines() if line.startswith('fn_')]
             text=text.replace('entry_points = [', 'entry_points = [\n'+''.join(f'  "{t}",\n' for t in targets))
-    if not overlay:
-        pointed=rules.pointed_entries({int(x,16) for x in re.findall(r'@0x([0-9a-fA-F]+)"',text)})
-        print(len(pointed),'more functions')
-        text=text.replace('entry_points = [','entry_points = [\n'+''.join(f'  "fn_{x:x}@0x{x:08x}",\n' for x in pointed),1)
+    # The boot file's own gaps are filled at build time (srwz_callbacks.py, srwz_entries.txt).
     text=text.replace('[general]' ,'[general]\nresume_into_owner = true\nlean_codegen = true')
     tomllib.loads(text)
     config.write_text(text)
